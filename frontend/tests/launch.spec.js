@@ -248,3 +248,33 @@ describe('launch model', () => {
     expect(o.PreparedBy).toBe('Me');
   });
 });
+
+describe('soft tool gate', () => {
+  const GAP = { tools: [
+    { name: 'nuclei', status: 'installed_needs_path', optional: false },
+    { name: 'whatweb', status: 'missing', optional: false },
+    { name: 'amass', status: 'missing', optional: true },
+  ], missing_by_stage: {} };
+
+  test('warns about not-ready core tools, offers Open Doctor, and still launches', async () => {
+    const api = fakeApi({ doctor: vi.fn(async () => GAP) });
+    const onopendoctor = vi.fn();
+    render(LaunchForm, { api, form: createForm(), onopendoctor });
+    await fireEvent.input(screen.getByLabelText('Target'), { target: { value: 'example.com' } });
+    const launch = await waitFor(() => {
+      const b = screen.getByRole('button', { name: /launch scan/i });
+      expect(b.disabled).toBe(false);
+      return b;
+    });
+    await fireEvent.click(launch);
+    const gate = await waitFor(() => document.querySelector('[data-gate="tools"]') ?? expect.fail('no gate'));
+    expect(api.start).not.toHaveBeenCalled();
+    expect(gate.textContent).toContain('nuclei');
+    expect(gate.textContent).toContain('whatweb');
+    expect(gate.textContent).not.toContain('amass');
+    await fireEvent.click(within(gate).getByRole('button', { name: /open doctor/i }));
+    expect(onopendoctor).toHaveBeenCalled();
+    await fireEvent.click(within(gate).getByRole('button', { name: /proceed anyway/i }));
+    await waitFor(() => expect(api.start).toHaveBeenCalledTimes(1));
+  });
+});

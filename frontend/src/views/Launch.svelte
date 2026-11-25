@@ -6,11 +6,11 @@
   import LaunchForm from '../lib/launch/LaunchForm.svelte';
   import { sessionForm } from '../lib/launch/session.svelte.js';
 
-  let { onlaunched } = $props();
+  let { onlaunched, onopendoctor } = $props();
 </script>
 
 <section class="view" data-view="launch">
-  <LaunchForm api={launchApi} form={sessionForm} {onlaunched} />
+  <LaunchForm api={launchApi} form={sessionForm} {onlaunched} {onopendoctor} />
 </section>
 
 <style>

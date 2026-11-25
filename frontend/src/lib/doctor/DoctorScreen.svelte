@@ -1,5 +1,5 @@
 <script>
-  // The toolchain report with a re-check. api: { report, recheck }.
+  // The toolchain report with a re-check. api: { report, recheck, install, installAllCore }.
   import Button from '../ui/Button.svelte';
   import DoctorTable from './DoctorTable.svelte';
 
@@ -28,6 +28,25 @@
     }
   }
 
+  // Install actions run the engine's setup. A failed install surfaces its
+  // message, then the report is re-read so partial progress still shows.
+  let installError = $state('');
+  async function install(fn) {
+    installError = '';
+    await run(async () => {
+      try {
+        return await fn();
+      } catch (e) {
+        installError = messageOf(e);
+        return api.recheck();
+      }
+    });
+  }
+
+  const hasCoreGap = $derived(
+    (report?.rows ?? []).some((r) => !r.optional && (r.status === 'missing' || r.status === 'error')),
+  );
+
   run(() => api.report());
 </script>
 
@@ -38,14 +57,21 @@
       {:else if report}All tools present
       {:else if busy}Checking tools…{/if}
     </span>
-    <Button variant="primary" disabled={busy} onclick={() => run(() => api.recheck())}>Re-check</Button>
+    <span class="actions">
+      {#if api.installAllCore && hasCoreGap}
+        <Button disabled={busy} onclick={() => install(() => api.installAllCore())}>Install all core</Button>
+      {/if}
+      <Button variant="primary" disabled={busy} onclick={() => run(() => api.recheck())}>Re-check</Button>
+    </span>
   </header>
+  {#if installError}<p class="error" role="alert">Install failed: {installError}</p>{/if}
   {#if error}<p class="error" role="alert">Tool check failed: {error}</p>{/if}
-  {#if report}<DoctorTable rows={report.rows ?? []} />{/if}
+  {#if report}<DoctorTable rows={report.rows ?? []} {busy} oninstall={api.install ? (name) => install(() => api.install(name)) : undefined} />{/if}
 </div>
 
 <style>
   .screen { padding: var(--s4); }
   .bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--s4); color: var(--tx-mid); }
+  .actions { display: inline-flex; gap: var(--s3); }
   .error { color: var(--st-failed); }
 </style>

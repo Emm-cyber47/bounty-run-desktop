@@ -46,7 +46,8 @@ const (
 )
 
 const (
-	reportSchema    = 1
+	reportSchema    = 2 // newest introspect schema understood; 1 (pre-1.4.0) is a subset
+	setupLimit      = 20 * time.Minute
 	maxReportBytes  = 4 << 20
 	maxStderrBytes  = 8 << 10
 	introspectLimit = 30 * time.Second
@@ -117,7 +118,7 @@ type Tool struct {
 	RequiredBy  []string `json:"required_by"`
 	Optional    bool     `json:"optional"`
 	InstallHint string   `json:"install_hint"`
-	Status      string   `json:"status"` // ok | missing | unknown_version
+	Status      string   `json:"status"` // ok | missing | unknown_version | installed_needs_path
 }
 
 // Doctor is the engine's tool report plus, per stage or modifier id, the
@@ -227,6 +228,19 @@ func (c *Catalog) introspect(what string, into any) error {
 	return nil
 }
 
+// Setup runs `<engine> setup args...` (install tools) and returns an error if
+// it fails. The next RecheckDoctor shows the result.
+func (c *Catalog) Setup(args []string) error {
+	bin, err := c.engineBin()
+	if err != nil {
+		return err
+	}
+	if _, err := c.exec(bin, append([]string{"setup"}, args...)...); err != nil {
+		return fmt.Errorf("engine setup: %w", err)
+	}
+	return nil
+}
+
 // Stages returns the engine's stages in pipeline order.
 func (c *Catalog) Stages() ([]Stage, error) {
 	c.stagesMu.Lock()
@@ -244,7 +258,7 @@ func (c *Catalog) Stages() ([]Stage, error) {
 	if err := c.introspect("stages", &rep); err != nil {
 		return nil, err
 	}
-	if rep.Schema != reportSchema {
+	if rep.Schema < 1 || rep.Schema > reportSchema {
 		return nil, fmt.Errorf("engine stage report schema %d, want %d", rep.Schema, reportSchema)
 	}
 	if len(rep.Stages) == 0 {
@@ -315,7 +329,7 @@ func (c *Catalog) Version() (Version, error) {
 	if err := c.introspect("version", &rep); err != nil {
 		return Version{}, err
 	}
-	if rep.Schema != reportSchema {
+	if rep.Schema < 1 || rep.Schema > reportSchema {
 		return Version{}, fmt.Errorf("engine version report schema %d, want %d", rep.Schema, reportSchema)
 	}
 	rep.Engine = clip(textsafe.OneLine(rep.Engine), maxTitleBytes)
@@ -433,7 +447,7 @@ func (c *Catalog) runDoctor() (Doctor, error) {
 	if err := c.introspect("doctor", &rep); err != nil {
 		return Doctor{}, err
 	}
-	if rep.Schema != reportSchema {
+	if rep.Schema < 1 || rep.Schema > reportSchema {
 		return Doctor{}, fmt.Errorf("engine doctor report schema %d, want %d", rep.Schema, reportSchema)
 	}
 	stages, _ := c.Stages() // without stages, optional tools never count as missing
@@ -715,6 +729,9 @@ func runEngine(bin string, args ...string) ([]byte, error) {
 	if slices.Contains(args, "doctor") {
 		limit = doctorLimit
 	}
+	if len(args) > 0 && args[0] == "setup" {
+		limit = setupLimit
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
@@ -733,6 +750,10 @@ func runEngine(bin string, args ...string) ([]byte, error) {
 	}
 	if err != nil {
 		msg := strings.TrimSpace(textsafe.Sanitize(stderr.String()))
+		if msg == "" && len(args) > 0 && args[0] == "setup" {
+			// setup reports per-tool failures on stdout.
+			msg = strings.TrimSpace(textsafe.Sanitize(clip(stdout.String(), maxStderrBytes)))
+		}
 		if msg != "" {
 			return nil, fmt.Errorf("%w: %s", err, msg)
 		}

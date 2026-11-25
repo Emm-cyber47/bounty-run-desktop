@@ -33,6 +33,8 @@ export const runsApi = Object.freeze({
 export const doctorApi = Object.freeze({
   report: () => call('Doctor.Report'),
   recheck: () => call('Doctor.Recheck'),
+  install: (name) => call('Doctor.Install', name),
+  installAllCore: () => call('Doctor.InstallAllCore'),
 });
 
 // The Findings view's backend: a run's findings, with evidence links when the run has an index.

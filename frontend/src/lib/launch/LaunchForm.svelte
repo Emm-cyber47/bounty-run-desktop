@@ -20,12 +20,15 @@
 
   const PREVIEW_DELAY_MS = 120;
 
-  let { api, form = $bindable(createForm()), onlaunched = undefined } = $props();
+  let { api, form = $bindable(createForm()), onlaunched = undefined, onopendoctor = undefined } = $props();
 
   let stages = $state([]);
   let modifiers = $state([]);
   let presets = $state([]);
   let missing = $state({});
+  // Core tools that are not ready (missing, or installed off PATH): a soft gate.
+  let notReady = $state([]);
+  let gateShown = $state(false);
   let engineVersion = $state('');
   let catalogError = $state('');
   let toolsError = $state('');
@@ -69,6 +72,7 @@
     api.doctor().then(
       (d) => {
         missing = d?.missing_by_stage ?? {};
+        notReady = (d?.tools ?? []).filter((t) => !t.optional && (t.status === 'missing' || t.status === 'installed_needs_path'));
         toolsChecked += 1;
       },
       (error) => {
@@ -114,8 +118,19 @@
     return () => clearTimeout(timer);
   });
 
-  async function launch() {
+  // The first press with a core tool not ready shows the warning instead;
+  // "Proceed anyway" (or pressing again) starts the scan. Never blocks.
+  function launch() {
     if (!canLaunch) return;
+    if (notReady.length > 0 && !gateShown) {
+      gateShown = true;
+      return;
+    }
+    return start();
+  }
+
+  async function start() {
+    gateShown = false;
     launching = true;
     launchError = null;
     try {
@@ -314,6 +329,15 @@
       <Button variant="primary" disabled={!canLaunch} onclick={launch}>
         {launching ? 'Launching…' : 'Launch scan'}
       </Button>
+      {#if gateShown && notReady.length > 0}
+        <div class="gate" role="alert" data-gate="tools">
+          <p class="gate-text"><span class="glyph" aria-hidden="true">⚠</span> Core tools not ready: {notReady.map((t) => t.name).join(', ')}. Stages that need them will be skipped or fail.</p>
+          <div class="gate-actions">
+            <Button variant="primary" disabled={launching} onclick={start}>Proceed anyway</Button>
+            {#if onopendoctor}<Button onclick={onopendoctor}>Open Doctor</Button>{/if}
+          </div>
+        </div>
+      {/if}
       {#if launchError}
         <div class="failure" role="alert">
           <p class="error">{launchError.message}</p>
@@ -398,6 +422,10 @@
   /* No ligatures: Barlow would draw the "--" of a flag name as a dash. */
   .warnings li { display: flex; gap: var(--s2); color: var(--tx); font-variant-ligatures: none; }
   .warnings .glyph { color: var(--sev-medium); }
+  .gate { display: flex; flex-direction: column; gap: var(--s2); padding: var(--s3); border: 1px solid var(--sev-medium); background: var(--sev-medium-tint); }
+  .gate-text { margin: 0; color: var(--tx); }
+  .gate .glyph { color: var(--sev-medium); }
+  .gate-actions { display: flex; gap: var(--s3); }
   .failure { display: flex; flex-direction: column; gap: var(--s2); width: 100%; }
   .tail {
     max-height: var(--log-tail-h);

@@ -1,13 +1,15 @@
 <script>
   // One row per tool: status, version, path, what it affects and how to get it.
   import { sanitizeText } from '../monitor/text.js';
-  let { rows } = $props();
-  const LABEL = { ok: 'OK', missing: 'Missing', error: 'Error' };
+  import Button from '../ui/Button.svelte';
+  // oninstall(name) installs one tool; absent means no Install buttons.
+  let { rows, busy = false, oninstall = undefined } = $props();
+  const LABEL = { ok: 'OK', needs_path: 'Needs PATH', missing: 'Missing', error: 'Error' };
 </script>
 
 <table class="table">
   <thead>
-    <tr><th>Tool</th><th>Status</th><th>Version</th><th>Path</th><th>Affects</th><th>Guidance</th></tr>
+    <tr><th>Tool</th><th>Status</th><th>Version</th><th>Path</th><th>Affects</th><th>Guidance</th><th></th></tr>
   </thead>
   <tbody>
     {#each rows as row (row.name)}
@@ -18,6 +20,11 @@
         <td class="mono path" title={sanitizeText(row.path)}>{sanitizeText(row.path)}</td>
         <td class="affects">{#each row.affects as id (id)}<span class="tag">{id}</span>{/each}</td>
         <td class="guide">{row.status === 'ok' ? '' : sanitizeText(row.guidance)}</td>
+        <td class="act">
+          {#if oninstall && (row.status === 'missing' || row.status === 'error')}
+            <Button disabled={busy} onclick={() => oninstall(row.name)}>Install</Button>
+          {/if}
+        </td>
       </tr>
     {/each}
   </tbody>
@@ -32,6 +39,7 @@
   .mono { font-family: var(--font-mono, monospace); }
   .path { overflow-wrap: anywhere; }
   .status.ok { color: var(--st-ok); }
+  .status.needs_path { color: var(--sev-medium); }
   .status.missing { color: var(--sev-high); }
   .status.error { color: var(--st-failed); }
   .tag { display: inline-block; margin: 0 var(--s1) var(--s1) 0; padding: 0 var(--s2); border: 1px solid var(--line-2); color: var(--tx-mid); }

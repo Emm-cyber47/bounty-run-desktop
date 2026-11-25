@@ -106,3 +106,76 @@ func TestRecheckRunsAgain(t *testing.T) {
 		t.Fatalf("Recheck err=%v runs=%d", err, n)
 	}
 }
+
+const needsPathJSON = `{"schema":2,"tools":[
+ {"name":"nuclei","path":"/home/u/go/bin/nuclei","version":"3.0","required_by":["vuln"],"optional":false,"install_hint":"go install","status":"installed_needs_path"},
+ {"name":"nmap","path":"/usr/bin/nmap","version":"7","required_by":["nmap"],"optional":false,"install_hint":"","status":"ok"}]}`
+
+func TestNeedsPathStatus(t *testing.T) {
+	if got := status("installed_needs_path"); got != "needs_path" {
+		t.Fatalf("status = %q", got)
+	}
+	rep, err := service([]byte(needsPathJSON), nil).Report()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Missing != 1 {
+		t.Fatalf("needs_path must count as not ready, missing = %d", rep.Missing)
+	}
+	r := rep.Rows[0]
+	if r.Status != StatusNeedsPath || !strings.Contains(r.Guidance, "/home/u/go/bin") || !strings.Contains(r.Guidance, "PATH") {
+		t.Fatalf("row = %+v", r)
+	}
+}
+
+func TestInstallRunsSetupThenRechecks(t *testing.T) {
+	var setups [][]string
+	checks := 0
+	cat := catalog.New(catalog.Config{Root: os.TempDir(), EngineBin: "/fake", Exec: func(_ string, args ...string) ([]byte, error) {
+		if args[0] == "setup" {
+			setups = append(setups, args[1:])
+			return nil, nil
+		}
+		if args[1] == "stages" {
+			return []byte(stagesJSON), nil
+		}
+		checks++
+		return []byte(doctorJSON), nil
+	}})
+	s := New(cat)
+	if _, err := s.Install("whatweb"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.InstallAllCore(); err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{{"--yes", "whatweb"}, {"--yes", "--all-core"}}
+	if !slices.EqualFunc(setups, want, slices.Equal[[]string]) {
+		t.Fatalf("setup calls = %v, want %v", setups, want)
+	}
+	if checks != 2 {
+		t.Fatalf("rechecks = %d, want 2", checks)
+	}
+	if _, err := s.Install("--all"); err == nil {
+		t.Fatal("a flag-shaped name must be rejected")
+	}
+	if len(setups) != 2 {
+		t.Fatal("rejected name must not reach the engine")
+	}
+}
+
+func TestInstallFailureStillRechecks(t *testing.T) {
+	cat := catalog.New(catalog.Config{Root: os.TempDir(), EngineBin: "/fake", Exec: func(_ string, args ...string) ([]byte, error) {
+		if args[0] == "setup" {
+			return nil, errors.New("sudo: no tty")
+		}
+		if args[1] == "stages" {
+			return []byte(stagesJSON), nil
+		}
+		return []byte(doctorJSON), nil
+	}})
+	rep, err := New(cat).Install("whatweb")
+	if err == nil || !strings.Contains(err.Error(), "no tty") || len(rep.Rows) == 0 {
+		t.Fatalf("err=%v rows=%d", err, len(rep.Rows))
+	}
+}

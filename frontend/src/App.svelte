@@ -36,7 +36,7 @@
 <AppShell bind:active>
   {#key view.id}
     {#if view.id === 'launch'}
-      <Launch onlaunched={launched} />
+      <Launch onlaunched={launched} onopendoctor={() => (active = 'doctor')} />
     {:else if view.id === 'monitor'}
       <Monitor {run} onselect={(ref) => (run = ref)} />
     {:else if view.id === 'runs'}

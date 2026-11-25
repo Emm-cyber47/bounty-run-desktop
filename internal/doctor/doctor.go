@@ -5,7 +5,10 @@
 package doctor
 
 import (
+	"fmt"
+	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/busconductors/bounty-run-desktop/internal/catalog"
 )
@@ -15,6 +18,8 @@ const (
 	StatusOK      = "ok"
 	StatusMissing = "missing"
 	StatusError   = "error"
+	// StatusNeedsPath: installed, but in a directory that is not on PATH.
+	StatusNeedsPath = "needs_path"
 )
 
 // Row is one tool.
@@ -28,7 +33,7 @@ type Row struct {
 	Affects  []string `json:"affects"`
 }
 
-// Report is the Doctor screen's data. Missing counts rows with status missing.
+// Report is the Doctor screen's data. Missing counts the not-ready rows (missing or needs_path).
 type Report struct {
 	Rows    []Row `json:"rows"`
 	Missing int   `json:"missing"`
@@ -38,6 +43,7 @@ type Report struct {
 type Source interface {
 	Doctor() (catalog.Doctor, error)
 	RecheckDoctor() (catalog.Doctor, error)
+	Setup(args []string) error
 }
 
 // Service serves the Doctor screen.
@@ -51,6 +57,28 @@ func (s *Service) Report() (Report, error) { return shape(s.src.Doctor()) }
 
 // Recheck re-runs the tool check and returns its report.
 func (s *Service) Recheck() (Report, error) { return shape(s.src.RecheckDoctor()) }
+
+// Install installs one tool with the engine's setup, then re-checks.
+func (s *Service) Install(name string) (Report, error) {
+	if name == "" || strings.HasPrefix(name, "-") {
+		return Report{}, fmt.Errorf("invalid tool name %q", name)
+	}
+	return s.setup(name)
+}
+
+// InstallAllCore installs every non-optional tool, then re-checks.
+func (s *Service) InstallAllCore() (Report, error) { return s.setup("--all-core") }
+
+// setup runs `setup --yes arg`; a failed install still returns the fresh
+// report next to the error so the screen reflects what did get installed.
+func (s *Service) setup(arg string) (Report, error) {
+	serr := s.src.Setup([]string{"--yes", arg})
+	rep, err := s.Recheck()
+	if serr != nil {
+		return rep, serr
+	}
+	return rep, err
+}
 
 func shape(d catalog.Doctor, err error) (Report, error) {
 	if err != nil {
@@ -68,7 +96,14 @@ func shape(d catalog.Doctor, err error) (Report, error) {
 		if slices.Contains(d.MissingByStage[t.Name], t.Name) && !slices.Contains(r.Affects, t.Name) {
 			r.Affects = append(r.Affects, t.Name)
 		}
-		if r.Status == StatusMissing {
+		if r.Status == StatusNeedsPath {
+			rep.Missing++
+			dir := ""
+			if t.Path != "" {
+				dir = filepath.Dir(t.Path)
+			}
+			r.Guidance = "Installed at " + dir + " — add it to PATH"
+		} else if r.Status == StatusMissing {
 			rep.Missing++
 			if r.Guidance == "" {
 				r.Guidance = "Install " + t.Name + " and make sure it is on PATH."
@@ -86,6 +121,8 @@ func status(s string) string {
 		return StatusOK
 	case "missing":
 		return StatusMissing
+	case "installed_needs_path":
+		return StatusNeedsPath
 	}
 	return StatusError
 }

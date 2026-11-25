@@ -31,6 +31,45 @@ describe('Doctor', () => {
     expect(within(ok).getByText('2.6.0')).toBeTruthy();
   });
 
+  test('needs_path renders amber with the dir, missing tool has Install, no Install for ok', async () => {
+    const rows = [
+      { name: 'nuclei', status: 'needs_path', version: '3', path: '/home/u/go/bin/nuclei', optional: false, guidance: 'Installed at /home/u/go/bin — add it to PATH', affects: ['vuln'] },
+      REPORT.rows[0],
+      REPORT.rows[1],
+    ];
+    const api = {
+      report: vi.fn(async () => ({ rows, missing: 2 })),
+      recheck: vi.fn(async () => ({ rows: [], missing: 0 })),
+      install: vi.fn(async () => ({ rows: [], missing: 0 })),
+      installAllCore: vi.fn(async () => ({ rows: [], missing: 0 })),
+    };
+    render(DoctorScreen, { api });
+    const np = await waitFor(() => document.querySelector('[data-tool="nuclei"]') ?? expect.fail('no row'));
+    expect(np.getAttribute('data-status')).toBe('needs_path');
+    expect(within(np).getByText(/needs path/i)).toBeTruthy();
+    expect(np.textContent).toContain('/home/u/go/bin');
+    expect(within(np).queryByRole('button', { name: /install/i })).toBeNull();
+    expect(within(document.querySelector('[data-tool="subfinder"]')).queryByRole('button')).toBeNull();
+    await fireEvent.click(within(document.querySelector('[data-tool="whatweb"]')).getByRole('button', { name: /install/i }));
+    await waitFor(() => expect(api.install).toHaveBeenCalledWith('whatweb'));
+    await waitFor(() => expect(screen.getByText(/all tools present/i)).toBeTruthy());
+  });
+
+  test('install all core calls the service; a failure is shown and the report refreshed', async () => {
+    const api = {
+      report: vi.fn(async () => REPORT),
+      recheck: vi.fn(async () => REPORT),
+      install: vi.fn(),
+      installAllCore: vi.fn(async () => { throw { cause: { message: 'sudo: no tty' } }; }),
+    };
+    render(DoctorScreen, { api });
+    await waitFor(() => expect(document.querySelector('[data-tool="whatweb"]')).toBeTruthy());
+    await fireEvent.click(screen.getByRole('button', { name: /install all core/i }));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('sudo: no tty'));
+    expect(api.installAllCore).toHaveBeenCalledTimes(1);
+    expect(api.recheck).toHaveBeenCalledTimes(1);
+  });
+
   test('tool output is sanitized before display', async () => {
     const rows = [{ name: 'x', status: 'error', version: '1.0\u001b[31m.0\u200b', path: '/bin/\u202ex', optional: false, guidance: 'do\u200b it\u0000', affects: [] }];
     render(DoctorScreen, { api: { report: vi.fn(async () => ({ rows, missing: 0 })), recheck: vi.fn() } });
