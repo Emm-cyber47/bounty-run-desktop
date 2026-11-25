@@ -7,7 +7,7 @@ package doctor
 import (
 	"slices"
 
-	"bountyrun/desktop/internal/catalog"
+	"github.com/busconductors/bounty-run-desktop/internal/catalog"
 )
 
 // Row statuses.

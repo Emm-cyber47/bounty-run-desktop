@@ -11,8 +11,8 @@ import (
 	"slices"
 	"testing"
 
-	"bountyrun/desktop/internal/catalog"
-	"bountyrun/desktop/internal/runs"
+	"github.com/busconductors/bounty-run-desktop/internal/catalog"
+	"github.com/busconductors/bounty-run-desktop/internal/runs"
 	"github.com/busconductors/bounty-run/core/engine"
 )
 

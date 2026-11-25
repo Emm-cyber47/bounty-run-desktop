@@ -10,8 +10,8 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
-	"bountyrun/desktop/internal/bridge"
-	"bountyrun/desktop/internal/reports"
+	"github.com/busconductors/bounty-run-desktop/internal/bridge"
+	"github.com/busconductors/bounty-run-desktop/internal/reports"
 )
 
 const (

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"bountyrun/desktop/internal/catalog"
+	"github.com/busconductors/bounty-run-desktop/internal/catalog"
 )
 
 const stagesJSON = `{"schema":1,"stages":[

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"bountyrun/desktop/internal/runs"
+	"github.com/busconductors/bounty-run-desktop/internal/runs"
 	"github.com/busconductors/bounty-run/core/engine"
 )
 

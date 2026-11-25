@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"bountyrun/desktop/internal/bridge"
+	"github.com/busconductors/bounty-run-desktop/internal/bridge"
 	"github.com/busconductors/bounty-run/core/engine"
 	"github.com/busconductors/bounty-run/core/events"
 	"github.com/busconductors/bounty-run/core/runstore"

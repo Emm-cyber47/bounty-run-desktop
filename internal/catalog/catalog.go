@@ -24,7 +24,7 @@ import (
 	"time"
 	"unicode"
 
-	"bountyrun/desktop/internal/runs"
+	"github.com/busconductors/bounty-run-desktop/internal/runs"
 	"github.com/busconductors/bounty-run/core/engine"
 	"github.com/busconductors/bounty-run/core/textsafe"
 )

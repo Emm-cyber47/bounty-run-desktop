@@ -2,8 +2,43 @@ version: '3'
 
 vars:
   APP_NAME: bounty-runner
+  ENGINE_VERSION:
+    sh: cat ENGINE_VERSION
+  # Dev override: if BOUNTY_ENGINE_DIR is set in the environment, use it as-is
+  # (e.g. point it at a local `make engine` build); otherwise default to the
+  # directory engine:fetch extracts the pinned release engine into.
+  ENGINE_DIR:
+    sh: echo "${BOUNTY_ENGINE_DIR:-$PWD/.engine/bounty-run}"
 
 tasks:
+  engine:fetch:
+    summary: Download + SHA256-verify the pinned engine sidecar into .engine/ (skipped when BOUNTY_ENGINE_DIR is set)
+    cmds:
+      - cmd: |
+          set -eu
+          if [ -n "${BOUNTY_ENGINE_DIR:-}" ]; then
+            echo "BOUNTY_ENGINE_DIR is set ($BOUNTY_ENGINE_DIR) — dev override, skipping fetch."
+            exit 0
+          fi
+          VER="$(cat ENGINE_VERSION)"
+          case "$(uname -m)" in
+            x86_64) ARCH=amd64 ;;
+            aarch64|arm64) ARCH=arm64 ;;
+            *) echo "unsupported arch $(uname -m)" >&2; exit 1 ;;
+          esac
+          TARBALL="bounty-run-engine-v${VER}-linux-${ARCH}.tar.gz"
+          URL="https://github.com/busconductors/bounty-run/releases/download/v${VER}/${TARBALL}"
+          EXPECTED="$(awk -v f="$TARBALL" '$2 == f {print $1}' engine.sha256)"
+          [ -n "$EXPECTED" ] || { echo "no SHA256 pin for $TARBALL in engine.sha256" >&2; exit 1; }
+          mkdir -p .engine
+          echo "Fetching $TARBALL ..."
+          curl -fsSL -o ".engine/${TARBALL}" "$URL"
+          echo "${EXPECTED}  .engine/${TARBALL}" | sha256sum -c -
+          rm -rf .engine/bounty-run
+          tar -C .engine -xzf ".engine/${TARBALL}"
+          test -x .engine/bounty-run/bounty-run
+          echo "engine v${VER} (${ARCH}) ready at .engine/bounty-run"
+
   frontend:deps:
     dir: frontend
     sources:
@@ -28,16 +63,21 @@ tasks:
       - go build -tags production -trimpath -buildvcs=false -ldflags="-w -s" -o bin/{{.APP_NAME}} .
 
   # Linux packages bundle the frozen engine sidecar from $BOUNTY_ENGINE_DIR
-  # (a PyInstaller onedir: bounty-run + _internal/; `make engine` builds one
-  # at ../dist/bounty-run). Both install it at <prefix>/lib/bounty-run/engine
-  # beside <prefix>/bin/bounty-runner, where runs.EngineBin looks.
+  # (a PyInstaller onedir: bounty-run + _internal/). engine:fetch downloads and
+  # SHA256-verifies the pinned release engine into .engine/bounty-run; set
+  # BOUNTY_ENGINE_DIR to override with a local build. Both installers place it
+  # at <prefix>/lib/bounty-run/engine beside <prefix>/bin/bounty-runner, where
+  # runs.EngineBin looks.
   package:
-    summary: Builds bin/*.AppImage and bin/*.deb (needs BOUNTY_ENGINE_DIR)
+    summary: Builds bin/*.AppImage and bin/*.deb against the pinned engine
+    deps: [engine:fetch]
+    env:
+      BOUNTY_ENGINE_DIR: '{{.ENGINE_DIR}}'
     preconditions: &engine-preconditions
-      - sh: '[ -n "${BOUNTY_ENGINE_DIR:-}" ]'
-        msg: 'BOUNTY_ENGINE_DIR is not set: point it at the frozen engine directory (run `make engine`, then BOUNTY_ENGINE_DIR=<repo>/dist/bounty-run)'
-      - sh: '[ -f "$BOUNTY_ENGINE_DIR/bounty-run" ] && [ -x "$BOUNTY_ENGINE_DIR/bounty-run" ]'
-        msg: 'BOUNTY_ENGINE_DIR={{env "BOUNTY_ENGINE_DIR"}} has no executable bounty-run: point it at the frozen engine directory (`make engine` builds ../dist/bounty-run)'
+      - sh: '[ -n "{{.ENGINE_DIR}}" ]'
+        msg: 'engine dir is empty: run engine:fetch or set BOUNTY_ENGINE_DIR'
+      - sh: '[ -f "{{.ENGINE_DIR}}/bounty-run" ] && [ -x "{{.ENGINE_DIR}}/bounty-run" ]'
+        msg: 'no executable engine at {{.ENGINE_DIR}}/bounty-run: run `task engine:fetch`, or set BOUNTY_ENGINE_DIR to a frozen engine directory'
     cmds:
       - task: build
       - rm -f bin/*.AppImage bin/*.deb
@@ -46,6 +86,9 @@ tasks:
 
   package:appimage:
     summary: Builds bin/bounty-runner-<arch>.AppImage from bin/{{.APP_NAME}} and the engine sidecar
+    deps: [engine:fetch]
+    env:
+      BOUNTY_ENGINE_DIR: '{{.ENGINE_DIR}}'
     preconditions: *engine-preconditions
     cmds:
       - rm -f bin/*.AppImage
@@ -56,11 +99,13 @@ tasks:
 
   package:deb:
     summary: Builds bin/{{.APP_NAME}}.deb from bin/{{.APP_NAME}} and the engine sidecar
+    deps: [engine:fetch]
     preconditions: *engine-preconditions
     env:
+      BOUNTY_ENGINE_DIR: '{{.ENGINE_DIR}}'
       GOARCH: '{{ARCH}}'
       BOUNTY_VERSION:
-        sh: sed -n 's/^__version__ = "\(.*\)"$/\1/p' ../runner/__init__.py
+        sh: cat ENGINE_VERSION
     cmds:
       - rm -f bin/*.deb
       # nfpm does not expand env vars in a `type: tree` src, so resolve the

@@ -1,0 +1,35 @@
+# Go build output
+bin/
+
+# Fetched + verified engine sidecar (pulled by `task engine:fetch`)
+.engine/
+
+# Frontend dependencies and build output
+frontend/node_modules/
+frontend/dist/
+
+# Task runner cache
+.task/
+
+# AppImage packaging scratch (Wails AppDir, linuxdeploy cache)
+build/linux/appimage/work/
+
+# Credentials and secrets
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+secrets.*
+*secret*.json
+*secret*.yaml
+*secret*.yml
+credentials*
+.netrc
+
+# OS / editor
+.DS_Store
+*.swp

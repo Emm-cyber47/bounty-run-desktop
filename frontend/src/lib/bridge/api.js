@@ -3,7 +3,7 @@
 // internal/bridge/services/services_test.go checks every name below exists.
 import { Call } from '@wailsio/runtime';
 
-const PKG = 'bountyrun/desktop/internal/bridge/services';
+const PKG = 'github.com/busconductors/bounty-run-desktop/internal/bridge/services';
 
 const call = (method, ...args) => Call.ByName(`${PKG}.${method}`, ...args);
 

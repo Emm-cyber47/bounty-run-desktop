@@ -1,7 +1,7 @@
 // Package services binds the run backend and the engine catalog to the
 // frontend as Wails services. The frontend calls them by fully qualified name
 // (see frontend/src/lib/bridge/api.js), e.g.
-// "bountyrun/desktop/internal/bridge/services.Launch.Preview".
+// "github.com/busconductors/bounty-run-desktop/internal/bridge/services.Launch.Preview".
 //
 // Errors reach the frontend as a RuntimeError whose cause is an ErrorInfo.
 package services
@@ -19,11 +19,11 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
-	"bountyrun/desktop/internal/catalog"
-	"bountyrun/desktop/internal/doctor"
-	"bountyrun/desktop/internal/findings"
-	"bountyrun/desktop/internal/reports"
-	"bountyrun/desktop/internal/runs"
+	"github.com/busconductors/bounty-run-desktop/internal/catalog"
+	"github.com/busconductors/bounty-run-desktop/internal/doctor"
+	"github.com/busconductors/bounty-run-desktop/internal/findings"
+	"github.com/busconductors/bounty-run-desktop/internal/reports"
+	"github.com/busconductors/bounty-run-desktop/internal/runs"
 	"github.com/busconductors/bounty-run/core/runstore"
 )
 

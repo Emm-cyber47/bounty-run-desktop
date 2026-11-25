@@ -9,10 +9,10 @@ package main
 import (
 	"log"
 
-	"bountyrun/desktop/internal/bridge/services"
-	"bountyrun/desktop/internal/bridge/shell"
-	"bountyrun/desktop/internal/catalog"
-	"bountyrun/desktop/internal/runs"
+	"github.com/busconductors/bounty-run-desktop/internal/bridge/services"
+	"github.com/busconductors/bounty-run-desktop/internal/bridge/shell"
+	"github.com/busconductors/bounty-run-desktop/internal/catalog"
+	"github.com/busconductors/bounty-run-desktop/internal/runs"
 )
 
 func main() {
