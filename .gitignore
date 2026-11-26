@@ -33,3 +33,8 @@ credentials*
 # OS / editor
 .DS_Store
 *.swp
+
+# Local plan/review scratch (never committed)
+.superpowers/
+docs/superpowers/
+third_party/*/.git
