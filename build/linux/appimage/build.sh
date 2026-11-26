@@ -24,6 +24,7 @@ engine=$(cd "$4" && pwd)
 work=$5
 outdir=$6
 name=$(basename -- "$binary")
+version=${BOUNTY_VERSION:-}
 
 if [ ! -f "$engine/bounty-run" ] || [ ! -x "$engine/bounty-run" ]; then
   echo "error: $engine/bounty-run is not an executable file" >&2
@@ -44,11 +45,19 @@ mkdir -p "$work" "$outdir"
 work=$(cd "$work" && pwd)
 outdir=$(cd "$outdir" && pwd)
 # work/build is kept between runs: Wails caches its linuxdeploy download there.
-rm -rf "$work/stage" "$work/wails-out" "$work/squashfs-root" "$work/linuxdeploy"
+rm -rf "$work/desktop" "$work/stage" "$work/wails-out" "$work/squashfs-root" "$work/linuxdeploy"
 mkdir -p "$work/stage" "$work/wails-out" "$work/build" "$work/linuxdeploy"
 
 cp "$binary" "$work/stage/$name"
 cp "$icon" "$work/stage/$name.png"
+
+# Stamp the desktop file with the app version (X-AppVersion) in a scratch copy.
+if [ -n "$version" ]; then
+  mkdir -p "$work/desktop"
+  stamped="$work/desktop/$(basename -- "$desktop")"
+  { cat "$desktop"; printf 'X-AppVersion=%s\n' "$version"; } >"$stamped"
+  desktop=$stamped
+fi
 
 # 1. Wails' AppImage of the app alone (bundles GTK4/WebKitGTK via linuxdeploy).
 wails3 generate appimage -binary "$work/stage/$name" -icon "$work/stage/$name.png" \

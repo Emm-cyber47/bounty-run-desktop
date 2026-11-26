@@ -24,6 +24,7 @@ import (
 	"github.com/busconductors/bounty-run-desktop/internal/findings"
 	"github.com/busconductors/bounty-run-desktop/internal/reports"
 	"github.com/busconductors/bounty-run-desktop/internal/runs"
+	"github.com/busconductors/bounty-run-desktop/internal/version"
 	"github.com/busconductors/bounty-run/core/runstore"
 )
 
@@ -47,6 +48,9 @@ func (l *Launch) Doctor() (catalog.Doctor, error) { return l.cat.Doctor() }
 
 // Version returns the engine version.
 func (l *Launch) Version() (catalog.Version, error) { return l.cat.Version() }
+
+// AppVersion returns the desktop app's own version, independent of the engine's.
+func (l *Launch) AppVersion() string { return version.Value }
 
 // Preview returns the exact command Start would spawn for r.
 func (l *Launch) Preview(r catalog.Request) (catalog.PreviewResult, error) { return l.cat.Preview(r) }

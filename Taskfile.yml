@@ -7,6 +7,10 @@ vars:
   # directory engine:build freezes the vendored engine into.
   ENGINE_DIR:
     sh: echo "${BOUNTY_ENGINE_DIR:-$PWD/.engine/bounty-run}"
+  # The desktop's own version: VERSION is the single source of truth (deb,
+  # AppImage/.desktop, and the Go version.Value via ldflags).
+  VERSION:
+    sh: tr -d '[:space:]' < VERSION
 
 tasks:
   engine:deps:
@@ -57,7 +61,7 @@ tasks:
     summary: Builds the production binary into bin/
     deps: [frontend:build]
     cmds:
-      - go build -tags production -trimpath -buildvcs=false -ldflags="-w -s" -o bin/{{.APP_NAME}} .
+      - go build -tags production -trimpath -buildvcs=false -ldflags="-w -s -X github.com/busconductors/bounty-run-desktop/internal/version.Value={{.VERSION}}" -o bin/{{.APP_NAME}} .
 
   # Linux packages bundle the frozen engine sidecar from $BOUNTY_ENGINE_DIR
   # (a PyInstaller onedir: bounty-run + _internal/). engine:build freezes the
@@ -86,6 +90,7 @@ tasks:
     deps: [engine:build]
     env:
       BOUNTY_ENGINE_DIR: '{{.ENGINE_DIR}}'
+      BOUNTY_VERSION: '{{.VERSION}}'
     preconditions: *engine-preconditions
     cmds:
       - rm -f bin/*.AppImage
@@ -102,14 +107,17 @@ tasks:
       BOUNTY_ENGINE_DIR: '{{.ENGINE_DIR}}'
       GOARCH: '{{ARCH}}'
       BOUNTY_VERSION:
-        sh: echo 0.0.0-dev
+        sh: tr -d '[:space:]' < VERSION
     cmds:
       - rm -f bin/*.deb
+      # Stamp the .desktop with the version into a throwaway copy under bin/.
+      - mkdir -p bin/.stamp
+      - sed '$a X-AppVersion='"$BOUNTY_VERSION" build/linux/{{.APP_NAME}}.desktop > bin/.stamp/{{.APP_NAME}}.desktop
       # nfpm does not expand env vars in a `type: tree` src, so resolve the
       # engine path into a throwaway config under bin/.
-      - sed "s|\${BOUNTY_ENGINE_DIR}|$BOUNTY_ENGINE_DIR|" build/linux/nfpm/nfpm.yaml > bin/.nfpm.resolved.yaml
+      - sed -e "s|\${BOUNTY_ENGINE_DIR}|$BOUNTY_ENGINE_DIR|" -e "s|./build/linux/bounty-runner.desktop|./bin/.stamp/bounty-runner.desktop|" build/linux/nfpm/nfpm.yaml > bin/.nfpm.resolved.yaml
       - wails3 tool package -name {{.APP_NAME}} -format deb -config bin/.nfpm.resolved.yaml -out bin
-      - rm -f bin/.nfpm.resolved.yaml
+      - rm -rf bin/.nfpm.resolved.yaml bin/.stamp
 
   test:
     summary: Runs Go and frontend tests
