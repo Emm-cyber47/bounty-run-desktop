@@ -2,8 +2,10 @@ module github.com/busconductors/bounty-run-desktop
 
 go 1.27.3
 
+replace github.com/busconductors/bounty-run/core => ./third_party/bounty-run/core
+
 require (
-	github.com/busconductors/bounty-run/core v1.3.0
+	github.com/busconductors/bounty-run/core v0.0.0
 	github.com/wailsapp/wails/v3 v3.1.0
 )
 
