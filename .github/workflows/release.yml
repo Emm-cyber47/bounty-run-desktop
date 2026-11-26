@@ -26,6 +26,12 @@ jobs:
             echo "::error::release $tag already exists — bump VERSION first"
             exit 1
           fi
+          # Also refuse an orphan tag: gh release create would reuse it and ignore --target,
+          # tagging the release at the wrong commit.
+          if gh api "repos/${GH_REPO}/git/ref/tags/${tag}" >/dev/null 2>&1; then
+            echo "::error::tag $tag already exists (no release) — delete it or bump VERSION"
+            exit 1
+          fi
           echo "release $tag is new; proceeding"
 
   build:
@@ -41,7 +47,9 @@ jobs:
           - runner: ubuntu-24.04
             arch: amd64
     env:
-      ARCH: ${{ matrix.arch }}
+      # NOT named ARCH: linuxdeploy/appimagetool read $ARCH and expect x86_64/aarch64,
+      # which the AppImage toolchain computes itself. This is only for artifact naming.
+      REL_ARCH: ${{ matrix.arch }}
       APPIMAGE_EXTRACT_AND_RUN: "1" # headless AppImage build (no FUSE mount on hosted runners)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -76,8 +84,8 @@ jobs:
           test "${#debs[@]}" -eq 1
           test "${#appimages[@]}" -eq 1
           mkdir -p release
-          cp "${debs[0]}" "release/bounty-runner-${version}-linux-${ARCH}.deb"
-          cp "${appimages[0]}" "release/bounty-runner-${version}-linux-${ARCH}.AppImage"
+          cp "${debs[0]}" "release/bounty-runner-${version}-linux-${REL_ARCH}.deb"
+          cp "${appimages[0]}" "release/bounty-runner-${version}-linux-${REL_ARCH}.AppImage"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-${{ matrix.arch }}
