@@ -1,0 +1,56 @@
+# Commit policy: everything below must never be committed (see CONTRIBUTING.md)
+
+# Python / build artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+bin/
+.pytest_cache/
+.ruff_cache/
+# Root-anchored: only the repo-root build/ and dist/ (engine output) are ignored
+/build/
+/dist/
+
+# Bounty Runner runtime artifacts: scan output and findings databases
+results/
+outputs/
+.bounty-run/
+*.log
+*.db
+*.sqlite
+*.sqlite3
+
+# Specs, plans, brainstorm notes (kept locally, never published)
+SPEC-*.md
+plans/
+docs/superpowers/
+
+# Local tool state
+.claude/
+.superpowers/
+
+# Credentials and secrets
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+secrets.*
+*secret*.json
+*secret*.yaml
+*secret*.yml
+credentials*
+.netrc
+
+# Branding / logo kit (kept locally, never published)
+assets/STRASSER-logo-kit/
+
+# OS / editor
+.DS_Store
+*.swp
+research_notes/
