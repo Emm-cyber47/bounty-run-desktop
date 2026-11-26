@@ -1,7 +1,7 @@
 # Go build output
 bin/
 
-# Fetched + verified engine sidecar (pulled by `task engine:fetch`)
+# Locally built engine sidecar (built locally by `task engine:build`)
 .engine/
 
 # Frontend dependencies and build output

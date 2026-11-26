@@ -13,6 +13,14 @@ vars:
     sh: tr -d '[:space:]' < VERSION
 
 tasks:
+  engine:sync:
+    desc: "Pull a new upstream engine/core release into third_party/bounty-run (usage: task engine:sync TAG=vX.Y.Z)"
+    preconditions:
+      - sh: test -n "{{.TAG}}"
+        msg: 'TAG is required, e.g. `task engine:sync TAG=v1.5.0`'
+    cmds:
+      - git subtree pull --prefix third_party/bounty-run https://github.com/busconductors/bounty-run.git {{.TAG}} --squash
+
   engine:deps:
     summary: Create the build venv (.task/venv) with the engine requirements + PyInstaller
     cmds:
