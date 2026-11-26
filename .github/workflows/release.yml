@@ -1,0 +1,113 @@
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Fast pre-check: refuse to clobber an already-published release (seconds,
+  # before ~25 metered build-minutes). Bump VERSION to cut a new release.
+  guard:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Refuse to clobber an existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version="$(tr -d '[:space:]' < VERSION)"
+          tag="desktop-v${version}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::error::release $tag already exists — bump VERSION first"
+            exit 1
+          fi
+          echo "release $tag is new; proceeding"
+
+  build:
+    needs: guard
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 24.04 (not 22.04): GTK4 libwebkitgtk-6.0-dev is only packaged on 24.04+.
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+          - runner: ubuntu-24.04
+            arch: amd64
+    env:
+      ARCH: ${{ matrix.arch }}
+      APPIMAGE_EXTRACT_AND_RUN: "1" # headless AppImage build (no FUSE mount on hosted runners)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Wails/GTK system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev libfuse2
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install go-task and wails3
+        run: |
+          go install github.com/go-task/task/v3/cmd/task@latest
+          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Build the engine + package (.deb and .AppImage)
+        run: task package
+      - name: Collect and version-name the artifacts
+        run: |
+          version="$(tr -d '[:space:]' < VERSION)"
+          shopt -s nullglob
+          debs=(bin/*.deb)
+          appimages=(bin/*.AppImage)
+          test "${#debs[@]}" -eq 1
+          test "${#appimages[@]}" -eq 1
+          mkdir -p release
+          cp "${debs[0]}" "release/bounty-runner-${version}-linux-${ARCH}.deb"
+          cp "${appimages[0]}" "release/bounty-runner-${version}-linux-${ARCH}.AppImage"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ matrix.arch }}
+          path: release/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: release
+          merge-multiple: true
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version="$(tr -d '[:space:]' < VERSION)"
+          tag="desktop-v${version}"
+          (cd release && sha256sum -- * > SHA256SUMS)
+          printf 'Bounty Runner Desktop %s\n\nLinux .deb and .AppImage for amd64 and arm64.\nBinaries are unsigned.\n' "$version" > notes.md
+          gh release create "$tag" release/* \
+            --target "$GITHUB_SHA" \
+            --title "Bounty Runner Desktop $version" \
+            --notes-file notes.md
