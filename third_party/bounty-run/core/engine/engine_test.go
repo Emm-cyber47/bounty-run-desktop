@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -85,8 +86,8 @@ func TestArgv(t *testing.T) {
 			t.Errorf("unexpected %s in %v", f, a)
 		}
 	}
-	b := Argv(Options{Target: "a.com", Timeout: 30, MaxParamURLs: 5, Amass: true, Nikto: true, Nmap: true, Metis: true, Headi: true, NmapFull: true}, "/d")
-	for _, f := range []string{"--timeout", "--max-param-urls", "--amass", "--nikto", "--nmap", "--metis", "--headi", "--nmap-full"} {
+	b := Argv(Options{Target: "a.com", Timeout: 30, MaxParamURLs: 5, Amass: true, Nikto: true, Nmap: true, Metis: true, Headi: true, Noauth: true, NmapFull: true}, "/d")
+	for _, f := range []string{"--timeout", "--max-param-urls", "--amass", "--nikto", "--nmap", "--metis", "--headi", "--noauth", "--nmap-full"} {
 		if !slices.Contains(b, f) {
 			t.Errorf("missing %s in %v", f, b)
 		}
@@ -123,6 +124,20 @@ done
 
 func sessionID(t *testing.T, pid int) int {
 	t.Helper()
+	if runtime.GOOS == "darwin" {
+		// macOS has no /proc and ps exposes no session-id column. A setsid leader
+		// (what Spawn makes the engine) has pgid == pid, so pgid is a faithful
+		// proxy for the detachment this test checks.
+		out, err := exec.Command("/bin/ps", "-o", "pgid=", "-p", strconv.Itoa(pid)).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(string(out)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
 	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {
 		t.Fatal(err)
@@ -249,12 +264,40 @@ func TestHardKillKillsRecordedPgids(t *testing.T) {
 	}
 }
 
+// tolerableKillErr classifies a failed kill: ESRCH is always benign (already
+// gone); EPERM is benign only when a fresh check confirms the target is gone
+// (macOS returns EPERM, not ESRCH, for a group that exited under us), so a real
+// permission error on a live target still surfaces.
+func TestTolerableKillErr(t *testing.T) {
+	gone := func() bool { return true }
+	live := func() bool { return false }
+	if !tolerableKillErr(syscall.ESRCH, live) {
+		t.Error("ESRCH is always tolerable (already gone)")
+	}
+	if !tolerableKillErr(syscall.EPERM, gone) {
+		t.Error("EPERM on a confirmed-gone target must be tolerated")
+	}
+	if tolerableKillErr(syscall.EPERM, live) {
+		t.Error("EPERM on a live target must surface, not be swallowed")
+	}
+	if tolerableKillErr(syscall.EINVAL, gone) {
+		t.Error("errors other than ESRCH/EPERM must surface")
+	}
+}
+
 // A recorded pgid whose only member started before the engine is a reused
 // number belonging to some unrelated job: it must not be signalled.
 func TestHardKillSkipsGroupsOlderThanEngine(t *testing.T) {
 	dir := t.TempDir()
 	old := startGroup(t)
-	time.Sleep(30 * time.Millisecond)
+	// old and fresh must land in different start-time ticks. Linux stat is
+	// 10ms-granular, but macOS lstart is whole-second — so on darwin sleep past
+	// a second boundary (cancel discrimination is second-granular there).
+	gap := 30 * time.Millisecond
+	if runtime.GOOS == "darwin" {
+		gap = 1100 * time.Millisecond
+	}
+	time.Sleep(gap)
 	fresh := startGroup(t)
 	if err := os.WriteFile(filepath.Join(dir, "pids"), []byte(strconv.Itoa(old)+"\n"+strconv.Itoa(fresh)+"\n"), 0o644); err != nil {
 		t.Fatal(err)
