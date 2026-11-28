@@ -216,6 +216,39 @@ func TestResolveStageSelection(t *testing.T) {
 	}
 }
 
+func TestResolveNoauthOptIn(t *testing.T) {
+	const stages = `{"schema":1,"stages":[
+ {"id":"subs","num":1,"title":"SUBDOMAIN ENUMERATION","tier":"passive","caps":[],"opt_in":false,"parent":null},
+ {"id":"noauth","num":21,"title":"UNAUTH INTERFACE EXPOSURE","tier":"intrusive","caps":[],"opt_in":true,"parent":null}]}`
+	bin := fakeEngine(t, stages)
+	c := New(Config{Root: filepath.Join(t.TempDir(), "outputs"), EngineBin: bin})
+
+	// Enabled: the opt-in flag is set and the stage is not skipped.
+	o, err := c.Resolve(req("example.com", "subs", "noauth"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !o.Noauth {
+		t.Fatalf("noauth selected but o.Noauth = false: %+v", o)
+	}
+	if slices.Contains(o.Skip, "noauth") {
+		t.Fatalf("noauth selected but was skipped: %v", o.Skip)
+	}
+
+	// Not enabled: the opt-in flag stays off, and (like every opt-in stage)
+	// it is simply not turned on — not added to --skip.
+	o, err = c.Resolve(req("example.com", "subs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Noauth {
+		t.Fatalf("noauth not selected but o.Noauth = true")
+	}
+	if slices.Contains(o.Skip, "noauth") {
+		t.Fatalf("un-selected opt-in noauth should not be in Skip: %v", o.Skip)
+	}
+}
+
 func TestPreviewRejectsBadInput(t *testing.T) {
 	c, _ := newTestCatalog(t)
 	bad := map[string]func(*Request){

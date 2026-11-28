@@ -72,11 +72,12 @@ var (
 
 // optInFlags maps an engine opt-in stage to the Options field that enables it.
 var optInFlags = map[string]func(*engine.Options) *bool{
-	"nmap":  func(o *engine.Options) *bool { return &o.Nmap },
-	"tls":   func(o *engine.Options) *bool { return &o.TLS },
-	"nikto": func(o *engine.Options) *bool { return &o.Nikto },
-	"metis": func(o *engine.Options) *bool { return &o.Metis },
-	"headi": func(o *engine.Options) *bool { return &o.Headi },
+	"nmap":   func(o *engine.Options) *bool { return &o.Nmap },
+	"tls":    func(o *engine.Options) *bool { return &o.TLS },
+	"nikto":  func(o *engine.Options) *bool { return &o.Nikto },
+	"metis":  func(o *engine.Options) *bool { return &o.Metis },
+	"headi":  func(o *engine.Options) *bool { return &o.Headi },
+	"noauth": func(o *engine.Options) *bool { return &o.Noauth },
 }
 
 // Modifier is a toggle with no stage of its own that refines one (Parent).
@@ -554,7 +555,7 @@ func (c *Catalog) resolve(r Request) (selection, error) {
 
 	// Every stage field comes from the selection, never from the client.
 	o.Amass, o.Findomain, o.NmapFull = false, false, false
-	o.Nmap, o.TLS, o.Nikto, o.Metis, o.Headi = false, false, false, false, false
+	o.Nmap, o.TLS, o.Nikto, o.Metis, o.Headi, o.Noauth = false, false, false, false, false, false
 	o.Skip = nil
 	var active []string
 	running := map[string]bool{}
