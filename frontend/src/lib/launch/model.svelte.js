@@ -25,6 +25,37 @@ export function normalizeTarget(input) {
   return DOMAIN.test(t) ? t : null;
 }
 
+// True when every dotted part is a decimal octet 0-255 (no leading zeros,
+// matching Python ipaddress). Used by classifyTarget for IPv4 and CIDR.
+function isIPv4(s) {
+  const parts = String(s).split('.');
+  if (parts.length !== 4) return false;
+  return parts.every((p) => /^(0|[1-9]\d{0,2})$/.test(p) && Number(p) <= 255);
+}
+
+// Port of the engine's classify_target: an ip, a cidr, a domain, or invalid.
+// IPv4 only — an IPv6 address or CIDR is invalid (matches the engine). The
+// returned value is the trimmed, lowercased target the engine receives.
+export function classifyTarget(input) {
+  const t = String(input ?? '').trim().toLowerCase();
+  if (isIPv4(t)) return { kind: 'ip', value: t };
+  const slash = t.indexOf('/');
+  if (slash >= 0) {
+    const addr = t.slice(0, slash);
+    const prefix = t.slice(slash + 1);
+    if (isIPv4(addr) && /^(0|[1-9]\d?|3[0-2]|[12]\d)$/.test(prefix) && Number(prefix) <= 32) {
+      return { kind: 'cidr', value: t };
+    }
+    // a scheme-stripped URL like example.com/path still classifies by host
+  }
+  const domain = normalizeTarget(input);
+  // Fail closed, as the engine does: a "domain" that is really an IPv4 means a
+  // malformed CIDR (10.0.0.5/33) or ip:port — reject it rather than scan a host
+  // the user did not mean.
+  if (domain && !isIPv4(domain)) return { kind: 'domain', value: domain };
+  return { kind: 'invalid', value: '' };
+}
+
 export function withinCeiling(tier, ceiling) {
   return TIERS.indexOf(tier) <= TIERS.indexOf(ceiling);
 }
@@ -80,6 +111,8 @@ export function createForm() {
     evidenceUnredacted: false,
     noSubsCache: false,
     ipintelOffline: false,
+    allowPrivate: false,
+    allowPublic: false,
   });
   return form;
 }
@@ -87,7 +120,7 @@ export function createForm() {
 // Input problems the form can see before asking the backend.
 export function localErrors(form) {
   const errors = {};
-  if (normalizeTarget(form.target) === null) errors.target = 'Not a valid domain.';
+  if (classifyTarget(form.target).kind === 'invalid') errors.target = 'Not a valid domain, IP, or CIDR.';
   const rate = parseRate(form.rateLimit).error;
   if (rate) errors.rateLimit = rate;
   const timeout = parseCount(form.timeout, 'Timeout').error;
@@ -122,6 +155,8 @@ export function buildRequest(form) {
       EvidenceUnredacted: form.evidenceUnredacted,
       NoSubsCache: form.noSubsCache,
       IPIntelOffline: form.ipintelOffline,
+      AllowPrivate: form.allowPrivate,
+      AllowPublic: form.allowPublic,
     },
     stages: [...form.enabled],
   };

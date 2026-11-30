@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,6 +29,16 @@ import (
 	"github.com/busconductors/bounty-run/core/engine"
 	"github.com/busconductors/bounty-run/core/textsafe"
 )
+
+// isIPOrCIDR reports whether target is a bare IP or a CIDR block (an IP/CIDR
+// scan seed), as opposed to a domain.
+func isIPOrCIDR(target string) bool {
+	if net.ParseIP(target) != nil {
+		return true
+	}
+	_, _, err := net.ParseCIDR(target)
+	return err == nil
+}
 
 // RunDirPlaceholder stands in for the run directory's timestamped leaf in a
 // preview: StartRun makes the real one (root/<target>/<stamp>) at launch, and
@@ -642,7 +653,13 @@ func (c *Catalog) Preview(r Request) (PreviewResult, error) {
 	}
 	if len(o.ScopeAllow) == 0 && o.ScopeFile == "" {
 		p.Scope.Default = true
-		p.Scope.Allow = []string{o.Target, "*." + o.Target}
+		if isIPOrCIDR(o.Target) {
+			// An IP or CIDR seed admits the block itself; "*.10.0.0.0/24" is
+			// nonsensical, so don't show it.
+			p.Scope.Allow = []string{o.Target}
+		} else {
+			p.Scope.Allow = []string{o.Target, "*." + o.Target}
+		}
 	}
 	if p.Scope.Allow == nil { // a scope file alone: no inline rules
 		p.Scope.Allow = []string{}

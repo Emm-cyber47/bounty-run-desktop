@@ -12,9 +12,9 @@
     TIERS,
     TIER_GLYPH,
     buildRequest,
+    classifyTarget,
     createForm,
     localErrors,
-    normalizeTarget,
     presetSelection,
   } from './model.svelte.js';
 
@@ -50,7 +50,7 @@
   ]);
   const intensityOptions = TIERS.map((tier) => ({ id: tier, label: tier, glyph: TIER_GLYPH[tier] }));
 
-  const normalized = $derived(normalizeTarget(form.target));
+  const classified = $derived(classifyTarget(form.target));
   const errors = $derived(localErrors(form));
   const blocked = $derived(Object.keys(errors).length > 0);
   const requestKey = $derived(JSON.stringify(buildRequest(form)));
@@ -167,10 +167,13 @@
         spellcheck="false"
         bind:value={form.target}
       />
-      {#if normalized}
-        <p class="hint"><span aria-hidden="true">→</span> <span class="normalized">{normalized}</span></p>
+      {#if classified.kind !== 'invalid'}
+        <p class="hint">
+          <span aria-hidden="true">→</span> <span class="normalized">{classified.value}</span>
+          {#if classified.kind === 'ip' || classified.kind === 'cidr'}<span class="kind">{classified.kind}</span>{/if}
+        </p>
       {:else if form.target.trim()}
-        <p class="error">Not a valid domain.</p>
+        <p class="error">Not a valid domain, IP, or CIDR.</p>
       {/if}
     </div>
   </section>
@@ -279,6 +282,11 @@
             <Toggle label="IP intel offline" bind:checked={form.ipintelOffline} />
             <Toggle label="No evidence" bind:checked={form.noEvidence} />
             <Toggle label="Evidence unredacted" bind:checked={form.evidenceUnredacted} />
+            <Toggle label="Allow private range (--allow-private)" bind:checked={form.allowPrivate} />
+            <Toggle label="Allow public block (--allow-public)" bind:checked={form.allowPublic} />
+            {#if (classified.kind === 'ip' || classified.kind === 'cidr') && !form.allowPrivate && !form.allowPublic}
+              <p class="hint">Scanning an internal range needs “Allow private range”; a public CIDR block needs “Allow public block”.</p>
+            {/if}
           </div>
         </div>
       {/if}
@@ -396,6 +404,7 @@
   .hint, .error, .problem { margin: 0; }
   .hint { color: var(--tx-lo); }
   .normalized { color: var(--tx); font: var(--w-body) var(--fs-mono)/var(--lh-mono) var(--font-mono); }
+  .kind { margin-left: var(--s1); padding: 0 var(--s1); border: 1px solid var(--line-3); border-radius: var(--radius-ctl); color: var(--tx-mid); font-size: var(--fs-xs); text-transform: uppercase; }
   .error, .problem { color: var(--sev-critical); }
   .problem { padding: var(--s3) var(--s4); border-bottom: 1px solid var(--line-1); }
   .disclose {

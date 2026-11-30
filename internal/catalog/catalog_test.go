@@ -322,6 +322,41 @@ func TestPreviewWarningsForProxy(t *testing.T) {
 	}
 }
 
+func TestPreviewScopeForIPorCIDRTargetHasNoWildcard(t *testing.T) {
+	c, _ := newTestCatalog(t)
+	for _, target := range []string{"10.0.0.0/24", "10.0.0.5"} {
+		p, err := c.Preview(req(target, "subs"))
+		if err != nil {
+			t.Fatalf("%s: %v", target, err)
+		}
+		if !p.Scope.Default || !slices.Equal(p.Scope.Allow, []string{target}) {
+			t.Fatalf("%s: default scope = %+v, want Allow=[%q] with no wildcard", target, p.Scope, target)
+		}
+	}
+}
+
+func TestPreviewCIDRWithAllowPrivateReachesArgv(t *testing.T) {
+	c, _ := newTestCatalog(t)
+	r := req("10.0.0.0/30", "subs")
+	r.Options.AllowPrivate = true
+	p, err := c.Preview(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// End-to-end: the CIDR survives intact (not reduced to a host) and the
+	// authorization flag is carried into the engine command (Argv[0] is the
+	// engine binary, so the target is a later element).
+	if !slices.Contains(p.Argv, "10.0.0.0/30") {
+		t.Fatalf("Argv lacks the unchanged CIDR: %v", p.Argv)
+	}
+	if slices.Contains(p.Argv, "10.0.0.0") {
+		t.Fatalf("Argv contains a stripped host: %v", p.Argv)
+	}
+	if !slices.Contains(p.Argv, "--allow-private") {
+		t.Fatalf("Argv lacks --allow-private: %v", p.Argv)
+	}
+}
+
 func TestPreviewWarnsScopeAllowReplaces(t *testing.T) {
 	c, _ := newTestCatalog(t)
 	p, err := c.Preview(req("Example.com", "subs"))

@@ -223,7 +223,9 @@ func (s *Service) StartRun(opts engine.Options) (RunRef, error) {
 // cleared when blank) and the rate limit within engine.CheckRateLimit's range.
 // A launch preview must build its argv from Prepare's result.
 func Prepare(opts engine.Options) (engine.Options, error) {
-	target, err := engine.NormalizeTarget(opts.Target)
+	// ClassifyTarget accepts an IPv4 or CIDR seed as well as a domain, and
+	// returns the value unchanged (a CIDR is NOT reduced to a single host).
+	_, target, err := engine.ClassifyTarget(opts.Target)
 	if err != nil {
 		return engine.Options{}, err
 	}

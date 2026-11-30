@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import LaunchForm from '../src/lib/launch/LaunchForm.svelte';
 import StageGrid from '../src/lib/launch/StageGrid.svelte';
-import { buildRequest, createForm, normalizeTarget, parseRate } from '../src/lib/launch/model.svelte.js';
+import { buildRequest, classifyTarget, createForm, localErrors, normalizeTarget, parseRate } from '../src/lib/launch/model.svelte.js';
 
 // Shapes match the Go catalog's JSON (desktop/internal/catalog).
 const STAGES = [
@@ -214,6 +214,37 @@ describe('launch model', () => {
     expect(normalizeTarget('  HTTPS://Sub.Example.COM:8443/path ')).toBe('sub.example.com');
     expect(normalizeTarget('a.com.')).toBe('a.com');
     for (const bad of ['', 'localhost', 'not a domain', '-a.com', 'a_b.com']) expect(normalizeTarget(bad)).toBeNull();
+  });
+
+  test('classifyTarget mirrors the engine: ip, cidr, domain, invalid (v4 only)', () => {
+    expect(classifyTarget('10.0.0.5')).toEqual({ kind: 'ip', value: '10.0.0.5' });
+    expect(classifyTarget('10.0.0.0/24')).toEqual({ kind: 'cidr', value: '10.0.0.0/24' });
+    expect(classifyTarget('203.0.113.0/24').kind).toBe('cidr');
+    expect(classifyTarget(' Example.COM ').kind).toBe('domain');
+    // Mirrors the engine: an all-numeric look-alike is treated as a domain
+    // (it then fails DNS harmlessly), not rejected outright.
+    expect(classifyTarget('10.0.0.256').kind).toBe('domain');
+    for (const bad of ['', 'not a target', '10.0.0.5/33', '2001:db8::/32', '::1']) {
+      expect(classifyTarget(bad).kind).toBe('invalid');
+    }
+  });
+
+  test('a CIDR target passes local validation', () => {
+    const form = createForm();
+    form.target = '10.0.0.0/24';
+    form.enabled = ['subs'];
+    expect(localErrors(form).target).toBeUndefined();
+  });
+
+  test('buildRequest carries the authorization flags', () => {
+    const form = createForm();
+    form.target = '10.0.0.0/24';
+    form.enabled = ['noauth'];
+    form.allowPrivate = true;
+    const o = buildRequest(form).options;
+    expect(o.AllowPrivate).toBe(true);
+    expect(o.AllowPublic).toBe(false);
+    expect(o.Target).toBe('10.0.0.0/24');
   });
 
   test('rate limit must be finite and in range', () => {
