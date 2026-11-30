@@ -142,12 +142,15 @@ def subdomain_enum(target: str, outdir: Path, skip_amass: bool = True, *,
 def _probe_host(sub: str, timeout: int) -> dict:
     """Probe one host over HTTPS then HTTP; return its status row."""
     # SSRF guard: only probe publicly-routable addresses.
+    resolved = ""
     try:
         resolved = _gethostbyname_bounded(sub)
-        if not ipaddress.ip_address(resolved).is_global:
-            return {"host": sub, "url": "", "status": 0, "server": "", "cloudflare": False}
+        if not _host_allowed(resolved):
+            return {"host": sub, "ip": resolved, "url": "", "status": 0,
+                    "server": "", "cloudflare": False}
     except Exception:  # noqa: BLE001
-        return {"host": sub, "url": "", "status": 0, "server": "", "cloudflare": False}
+        return {"host": sub, "ip": resolved, "url": "", "status": 0,
+                "server": "", "cloudflare": False}
 
     for scheme in ("https", "http"):
         url = f"{scheme}://{sub}"
@@ -157,11 +160,12 @@ def _probe_host(sub: str, timeout: int) -> dict:
             server = r.headers.get("Server", "")
             is_cf = "cf-ray" in r.headers or "cloudflare" in server.lower()
             r.close()
-            return {"host": sub, "url": r.url, "status": r.status_code,
+            return {"host": sub, "ip": resolved, "url": r.url, "status": r.status_code,
                     "server": server, "cloudflare": is_cf}
         except Exception:  # noqa: BLE001
             continue
-    return {"host": sub, "url": "", "status": 0, "server": "", "cloudflare": False}
+    return {"host": sub, "ip": resolved, "url": "", "status": 0,
+            "server": "", "cloudflare": False}
 
 
 def live_hosts(subdomains: list[str], outdir: Path, timeout: int = 8,
@@ -338,6 +342,38 @@ def _is_global(ip: str) -> bool:
         return ipaddress.ip_address(ip).is_global
     except ValueError:
         return False
+
+
+# Authorized seed networks (explicit scan range). Empty until a seed is
+# authorized; only consulted by scan-target filters via _host_allowed, never
+# by the discovered/origin guards that use _is_global directly.
+_seed_networks: list = []
+
+
+def set_seed_networks(nets) -> None:
+    """Authorize exactly these networks for scan-target filtering."""
+    global _seed_networks
+    _seed_networks = list(nets)
+
+
+def reset_seed() -> None:
+    """Clear all seed authorization."""
+    global _seed_networks
+    _seed_networks = []
+
+
+def seed_authorized(ip: str) -> bool:
+    """True if `ip` lies inside an authorized seed network."""
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return any(a.version == n.version and a in n for n in _seed_networks)
+
+
+def _host_allowed(ip: str) -> bool:
+    """Scan-target guard: globally routable OR inside an authorized seed."""
+    return _is_global(ip) or seed_authorized(ip)
 
 
 def _verify_origin(target: str, ip: str) -> dict:
@@ -598,7 +634,7 @@ def _emit_nuclei_finding_from_line(line: str) -> None:
 
 def vuln_scan(target: str, outdir: Path, live_rows: list[dict], severity: str = "info,low,medium,high,critical",
               concurrency: int = 25, timeout: int = 1800, origins: list[dict] = None,
-              oast: bool = True, proxy=None) -> list[dict]:
+              oast: bool = True, proxy=None, fallback_hosts=None) -> list[dict]:
     """Stage 5: run nuclei against live hosts, parse JSONL into findings.
 
     `origins` is an optional list of dicts (each with an 'ip' key) for origin
@@ -625,11 +661,11 @@ def vuln_scan(target: str, outdir: Path, live_rows: list[dict], severity: str = 
     concurrency = _clamp_concurrency(concurrency)
     hosts = sorted({r["host"] for r in live_rows if r["status"]})
     # SSRF guard: drop hosts that resolve to non-public addresses.
-    hosts = [h for h in hosts if _is_global(_resolve(h))]
+    hosts = [h for h in hosts if _host_allowed(_resolve(h))]
     # Engagement scope: drop hosts outside the allow/deny rules.
     hosts = scope.for_target(target).filter_hosts(hosts)
     if not hosts:
-        hosts = [target]
+        hosts = list(fallback_hosts) if fallback_hosts else [target]
     # OAST (interactsh) is on by default; --no-oast degrades to -ni (no-interactsh).
     ni = "" if oast else " -ni"
     hosts_file = outdir / "nuclei_targets.txt"
@@ -676,28 +712,29 @@ def vuln_scan(target: str, outdir: Path, live_rows: list[dict], severity: str = 
     return findings
 
 
-def content_discovery(target: str, outdir: Path, wordlist: str, threads: int = 40,
-                      proxy=None) -> list[str]:
-    """Stage 6: ffuf content discovery against the main target."""
-    utils.log("content discovery (ffuf)")
+def _ffuf_host(host: str, wordlist: str, threads: int = 40,
+               proxy=None, tag: bool = False) -> list[str] | None:
+    """ffuf against one host. Returns sorted unique paths (host-tagged when
+    ``tag``), or None when ffuf could not run (missing tool/wordlist, proxy
+    gate). Does not write the output file; callers aggregate."""
     if not utils.have("ffuf"):
         utils.warn("ffuf not found — skipping")
         events.mark_skipped("tool missing: ffuf")
-        return []
+        return None
     if not Path(wordlist).exists():
         utils.warn(f"wordlist not found: {wordlist} — skipping ffuf")
-        return []
+        return None
     if not proxymod.gate(proxy, "ffuf"):
-        return []
+        return None
     px = proxy.cli("ffuf") if proxy is not None else ""
 
     def _on_line(line: str) -> None:
         line = line.strip()
         if line:
-            events.finding("info", "ffuf:path", target, f"https://{target}/{line}", line)
+            events.finding("info", "ffuf:path", host, f"https://{host}/{line}", line)
 
     out = utils.run(
-        f"ffuf -u https://{target}/FUZZ -w {shlex.quote(wordlist)} "
+        f"ffuf -u https://{host}/FUZZ -w {shlex.quote(wordlist)} "
         # 302/307 excluded: wildcard-redirect sites answer every path with a
         # temporary redirect, which -ac can't filter, flooding the count.
         f"-mc 200,204,301,401,403 -ac -t {threads} -s{px}",
@@ -706,6 +743,32 @@ def content_discovery(target: str, outdir: Path, wordlist: str, threads: int = 4
         **proxymod.run_kw(proxy),
     )
     paths = sorted({line.strip() for line in out.splitlines() if line.strip()})
+    return [f"{host}:{p}" for p in paths] if tag else paths
+
+
+def content_discovery(target: str, outdir: Path, wordlist: str, threads: int = 40,
+                      proxy=None) -> list[str]:
+    """Stage 6: ffuf content discovery against the main target."""
+    utils.log("content discovery (ffuf)")
+    paths = _ffuf_host(target, wordlist, threads, proxy)
+    if paths is None:
+        return []
+    outfile = outdir / "content_discovery.txt"
+    outfile.write_text("\n".join(paths) + "\n")
+    utils.log(f"  {len(paths)} path(s) -> {outfile.name}")
+    return paths
+
+
+def content_discovery_hosts(hosts: list[str], outdir: Path, wordlist: str,
+                            threads: int = 40, proxy=None) -> list[str]:
+    """Stage 6 for ip/cidr seeds: ffuf each live host, host-tagged results."""
+    utils.log(f"content discovery (ffuf) across {len(hosts)} host(s)")
+    paths: list[str] = []
+    for h in hosts:
+        found = _ffuf_host(h, wordlist, threads, proxy, tag=True)
+        if found is None:  # ffuf can't run for any host; warned once, no file
+            return []
+        paths.extend(found)
     outfile = outdir / "content_discovery.txt"
     outfile.write_text("\n".join(paths) + "\n")
     utils.log(f"  {len(paths)} path(s) -> {outfile.name}")

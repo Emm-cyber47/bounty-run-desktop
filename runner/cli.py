@@ -1,6 +1,7 @@
 """Bounty Runner CLI — orchestrate the recon pipeline."""
 import argparse
 import collections
+import ipaddress
 import os
 import re
 import time
@@ -114,6 +115,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--evidence-max-body", type=_positive_int, default=256_000, metavar="N",
                    help="cap stored response bodies at N bytes (default 256000)")
     p.add_argument("--max-hosts", type=_positive_int, default=1000, help="cap on hosts to probe (default 1000)")
+    p.add_argument("--allow-private", action="store_true",
+                   help="authorize an IP/CIDR seed in private/internal address space "
+                        "(RFC1918, loopback, link-local, CGNAT)")
+    p.add_argument("--allow-public", action="store_true",
+                   help="authorize a public CIDR block seed (more than one host)")
     p.add_argument("--wordlist", default="/usr/share/wordlists/dirb/common.txt",
                    help="ffuf content-discovery wordlist (default: dirb/common.txt)")
     p.add_argument("--skip",
@@ -233,6 +239,8 @@ def write_summary(outdir: Path, target: str, subs: list[str], rows: list[dict], 
     lines = [
         f"# Bounty Runner — {target}",
         "",
+        f"**Target IP: `{cf.get('ip') or 'unresolved'}`**",
+        "",
         f"- Run time: {time.strftime('%Y-%m-%d %H:%M:%S')}",
         f"- Subdomains: {len(subs)}",
         f"- Live hosts: {len(live)}",
@@ -245,7 +253,7 @@ def write_summary(outdir: Path, target: str, subs: list[str], rows: list[dict], 
         "## Live hosts",
         "",
     ]
-    lines += [f"- `{r['host']}` — {r['status']} — {r['server']}" for r in live]
+    lines += [f"- `{r['host']}` — {r.get('ip') or '?'} — {r['status']} — {r['server']}" for r in live]
     if origins:
         lines += [
             "",
@@ -269,6 +277,74 @@ def _normalize_target(raw: str) -> str:
     if not re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+", t):
         return ""
     return t
+
+
+@dataclass(frozen=True)
+class TargetSpec:
+    kind: str  # "domain" | "ip" | "cidr" | "invalid"
+    value: str
+    network: "ipaddress.IPv4Network | None" = None
+
+
+def classify_target(raw: str) -> TargetSpec:
+    """Classify user input as a domain, IPv4 address, IPv4 CIDR, or invalid."""
+    t = (raw or "").strip()
+    try:
+        ip = ipaddress.ip_address(t)
+    except ValueError:
+        ip = None
+    if ip is not None:
+        if ip.version != 4:
+            return TargetSpec("invalid", t)
+        return TargetSpec("ip", str(ip), ipaddress.ip_network(f"{ip}/32"))
+    if "/" in t:
+        try:
+            net = ipaddress.ip_network(t, strict=False)
+        except ValueError:
+            net = None
+        if net is not None:
+            if net.version != 4:
+                return TargetSpec("invalid", t)
+            return TargetSpec("cidr", str(net), net)
+    if ":" in t and "://" not in t and t.count(":") > 1:
+        return TargetSpec("invalid", t)  # IPv6-looking, never a hostname
+    host = _normalize_target(t)
+    if not host:
+        return TargetSpec("invalid", t)
+    try:
+        ipaddress.ip_address(host)  # dotted-quad leftovers (bad CIDR, ip:port)
+        return TargetSpec("invalid", t)
+    except ValueError:
+        pass
+    return TargetSpec("domain", host)
+
+
+_PRIVATE_SEED_SPACE = tuple(ipaddress.ip_network(n) for n in (
+    "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
+    "172.16.0.0/12", "192.168.0.0/16"))
+
+
+def _seed_touches_private(net) -> bool:
+    return any(net.overlaps(p) for p in _PRIVATE_SEED_SPACE)
+
+
+def _seed_touches_public(net) -> bool:
+    return not any(net.subnet_of(p) for p in _PRIVATE_SEED_SPACE)
+
+
+def _seed_gate_error(spec: TargetSpec, args) -> str:
+    """Authorization gates for an ip/cidr seed; '' when it may proceed."""
+    net = spec.network
+    if _seed_touches_private(net) and not args.allow_private:
+        return (f"{spec.value} is private/internal address space;"
+                " scanning it requires --allow-private")
+    if _seed_touches_public(net) and net.num_addresses > 1 and not args.allow_public:
+        return (f"{spec.value} is a public CIDR block;"
+                " scanning it requires --allow-public")
+    if net.num_addresses > args.max_hosts:
+        return (f"{spec.value} is a {net.num_addresses}-address block, exceeding --max-hosts "
+                f"({args.max_hosts}) — narrow the range or raise --max-hosts")
+    return ""
 
 
 def _merge_origins_by_ip(origins: list[dict]) -> list[dict]:
@@ -405,8 +481,31 @@ def _emit_findings(findings: list[dict]) -> None:
                        f.get("name") or f.get("template") or "")
 
 
-def _pipeline(args, target: str, outdir: Path, skip: set[str], st: RunState) -> None:
+_SEED_SKIPPED_STAGES = ("subs", "cf", "origin", "origin_deep", "dork")
+
+
+def _seed_hosts(spec) -> list[str]:
+    """Hosts an ip/cidr seed expands to; empty for a domain (or no spec)."""
+    if spec is None or spec.kind not in ("ip", "cidr"):
+        return []
+    if spec.kind == "ip":
+        return [spec.value]
+    return [str(h) for h in spec.network.hosts()]
+
+
+def _pipeline(args, target: str, outdir: Path, skip: set[str], st: RunState,
+              spec=None) -> None:
     SPEC = stage_registry.SPEC
+    seed_hosts = _seed_hosts(spec)
+    if seed_hosts:
+        # Domain-only stages make no sense for a raw IP/CIDR seed: report them
+        # skipped, then run the pipeline from the expanded host list.
+        for sid in _SEED_SKIPPED_STAGES:
+            if events.enabled():
+                with events.stage(sid):
+                    events.mark_skipped("ip/cidr seed: domain-only stage")
+        skip = set(skip) | set(_SEED_SKIPPED_STAGES)
+        st.subs = list(seed_hosts)
 
     def ok(sid: str) -> bool:
         """Whether a stage runs under the current skip set, opt-in flags and gate."""
@@ -495,7 +594,7 @@ def _pipeline(args, target: str, outdir: Path, skip: set[str], st: RunState) -> 
             st.rows = stages.live_hosts(st.subs, outdir, timeout=args.timeout,
                                         threads=args.threads, max_hosts=args.max_hosts)
             sc.counts["live"] = len([r for r in st.rows if r["status"]])
-    live = [r["host"] for r in st.rows if r["status"]] or [target]
+    live = [r["host"] for r in st.rows if r["status"]] or seed_hosts or [target]
     if ok("cf"):
         with events.stage("cf") as sc:
             _hdr("cf")
@@ -570,7 +669,8 @@ def _pipeline(args, target: str, outdir: Path, skip: set[str], st: RunState) -> 
             new = record_prov(keep(stages.vuln_scan(
                 target, outdir, st.rows, severity=args.nuclei_severity,
                 concurrency=args.nuclei_c, timeout=args.nuclei_timeout,
-                origins=scan_origins, oast=stage_registry.oast_enabled(args), **pkw), "vuln"), "vuln")
+                origins=scan_origins, oast=stage_registry.oast_enabled(args), **pkw,
+                **({"fallback_hosts": seed_hosts} if seed_hosts else {})), "vuln"), "vuln")
             st.findings += new
             sc.counts["findings"] = len(new)
             report.write_findings_report(outdir, target, st.findings, [], origins=st.origins)
@@ -578,7 +678,17 @@ def _pipeline(args, target: str, outdir: Path, skip: set[str], st: RunState) -> 
     if ok("content"):
         with events.stage("content") as sc:
             _hdr("content")
-            st.content = stages.content_discovery(target, outdir, args.wordlist, **pkw)
+            if seed_hosts:
+                # Only genuinely-live hosts: never ffuf a whole dead block.
+                live_only = [r["host"] for r in st.rows if r["status"]]
+                if live_only:
+                    st.content = stages.content_discovery_hosts(
+                        live_only, outdir, args.wordlist, **pkw)
+                else:
+                    utils.warn("no live hosts in seed block — skipping content discovery")
+            else:
+                st.content = stages.content_discovery(
+                    target, outdir, args.wordlist, **pkw)
             sc.counts["content"] = len(st.content)
 
     if ok("api"):
@@ -656,6 +766,7 @@ def _finish(args, target: str, outdir: Path, skip: set[str], st: RunState) -> in
                     for it in scope.log().items()]
     dashboard.write_run_summary(outdir, target, findings, content, origins,
                                 run_time=time.strftime('%Y-%m-%d %H:%M:%S'),
+                                target_ip=cf.get("ip"),
                                 subdomains=len(subs),
                                 live_hosts=len([r for r in rows if r['status']]),
                                 cloudflare=cf['cloudflare'],
@@ -685,6 +796,7 @@ def _finish(args, target: str, outdir: Path, skip: set[str], st: RunState) -> in
             utils.warn("no origin candidates surfaced — try crt.sh history + Shodan next")
 
     utils.log(f"results -> {outdir}")
+    utils.log(f"  target IP: {cf.get('ip') or 'unresolved'}")
     utils.log(f"  subdomains {len(subs)} | live {len([r for r in rows if r['status']])} "
               f"| findings {n_findings} | content {len(content)}")
     utils.log("done.")
@@ -711,15 +823,26 @@ def main(argv=None) -> int:
         print(f"error: invalid {httpclient.HEADERS_ENV_VAR}: {e}",
               file=__import__("sys").stderr)
         return 2
-    target = _normalize_target(args.target)
-    if not target:
-        print("error: invalid target — use a bare domain (e.g. example.com)",
+    target_spec = classify_target(args.target)
+    target = target_spec.value
+    if target_spec.kind == "invalid":
+        print("error: invalid target — use a bare domain (e.g. example.com), "
+              "an IPv4 address, or an IPv4 CIDR block (IPv6 is not supported)",
               file=__import__("sys").stderr)
         return 2
+    seeded = target_spec.kind in ("ip", "cidr")
+    if seeded:
+        gate = _seed_gate_error(target_spec, args)
+        if gate:
+            print(f"error: {gate}", file=__import__("sys").stderr)
+            return 2
 
+    allow_rules = list(getattr(args, "scope_allow", None) or [])
+    if seeded:
+        allow_rules.insert(0, target_spec.value)
     try:
         active_scope = scope.from_args(
-            target, getattr(args, "scope_allow", None),
+            target, allow_rules,
             getattr(args, "scope_deny", None), getattr(args, "scope_file", None))
     except re.error as e:
         print(f"error: invalid scope regex: {e}", file=__import__("sys").stderr)
@@ -732,6 +855,8 @@ def main(argv=None) -> int:
               file=__import__("sys").stderr)
         return 2
     scope.set_active(active_scope)
+    if seeded:  # only after every gate has passed
+        stages.set_seed_networks([target_spec.network])
 
     # Run-level proxy: --proxy wins, BOUNTY_RUN_PROXY is the fallback (the TUI
     # passes it via env so credentials stay out of world-readable argv).
@@ -741,6 +866,7 @@ def main(argv=None) -> int:
     except ValueError as e:
         print(f"error: invalid {proxy.ENV_VAR}: {e}", file=stderr)
         scope.reset()
+        stages.reset_seed()
         return 2
     # set_secrets replaces the registered set, so this is the one registration.
     utils.set_secrets((*(pcfg.secrets if pcfg is not None else ()),
@@ -751,12 +877,14 @@ def main(argv=None) -> int:
             print("error: SOCKS5 needs PySocks: pip install 'requests[socks]' "
                   "(Kali: apt install python3-socks)", file=stderr)
             scope.reset()
+            stages.reset_seed()
             utils.set_secrets(())
             return 2
         perr = proxy.preflight(pcfg, target)
         if perr:
             print(f"error: proxy preflight failed — {perr}", file=stderr)
             scope.reset()
+            stages.reset_seed()
             utils.set_secrets(())
             return 2
     else:
@@ -775,7 +903,7 @@ def main(argv=None) -> int:
         if not args.no_banner:
             banner.print_banner()
 
-        outdir = _resolve_outdir(target, args.output_dir, args.interactive)
+        outdir = _resolve_outdir(target.replace("/", "_"), args.output_dir, args.interactive)
         outdir.mkdir(parents=True, exist_ok=True)
         skip = set(x.strip() for x in (args.skip or "").split(",") if x.strip())
 
@@ -787,7 +915,7 @@ def main(argv=None) -> int:
             events.write_run_json(target, flags, __version__)
             events.run_start(target, flags, PLANNED_STAGES(args, skip))
 
-        return _run(args, target, outdir, skip)
+        return _run(args, target, outdir, skip, target_spec)
     except Exception:
         if not env_headers:
             raise
@@ -801,12 +929,13 @@ def main(argv=None) -> int:
             httpclient.configure(httpclient.HttpConfig())
         evidence.reset()
         scope.reset()
+        stages.reset_seed()
         utils.set_secrets(())
         if args.events:
             events.reset()
 
 
-def _run(args, target: str, outdir: Path, skip: set[str]) -> int:
+def _run(args, target: str, outdir: Path, skip: set[str], spec=None) -> int:
     utils.log(f"Bounty Runner v{__version__} — target: {target}")
     utils.log(f"output dir: {outdir}")
     pcfg = proxy.from_args(args)
@@ -825,7 +954,7 @@ def _run(args, target: str, outdir: Path, skip: set[str]) -> int:
     report_path, summary_path = str(outdir / "FINDINGS.md"), str(outdir / "SUMMARY.md")
     try:
         try:
-            _pipeline(args, target, outdir, skip, st)
+            _pipeline(args, target, outdir, skip, st, spec=spec)
         except events.RunCancelled:
             # partial report from whatever the finished stages gathered
             _finish(args, target, outdir, skip, st)
