@@ -17,6 +17,29 @@ import (
 	"github.com/busconductors/bounty-run/core/runstore"
 )
 
+func TestClassifyTarget(t *testing.T) {
+	cases := []struct {
+		in, kind, val string
+		ok            bool
+	}{
+		{"10.0.0.5", "ip", "10.0.0.5", true},
+		{"10.0.0.0/24", "cidr", "10.0.0.0/24", true},
+		{"10.0.0.5/24", "cidr", "10.0.0.0/24", true}, // normalized
+		{"Example.COM", "domain", "example.com", true},
+		{"https://sub.example.com/x", "domain", "sub.example.com", true},
+		{"10.0.0.5/33", "", "", false},   // malformed -> error
+		{"2001:db8::/32", "", "", false}, // IPv6 -> error
+		{"::1", "", "", false},
+		{"not a target", "", "", false},
+	}
+	for _, c := range cases {
+		kind, val, err := ClassifyTarget(c.in)
+		if c.ok != (err == nil) || (c.ok && (kind != c.kind || val != c.val)) {
+			t.Fatalf("ClassifyTarget(%q) = (%q,%q,%v)", c.in, kind, val, err)
+		}
+	}
+}
+
 func TestNormalizeTarget(t *testing.T) {
 	ok := map[string]string{
 		"Example.COM":          "example.com",
@@ -394,5 +417,20 @@ func TestControlConcurrentWritesKeepBoth(t *testing.T) {
 		if s := string(b); s != "skip vuln\ncancel\n" && s != "cancel\nskip vuln\n" {
 			t.Fatalf("control = %q", s)
 		}
+	}
+}
+
+func TestNewRunDirSanitizesCIDRTarget(t *testing.T) {
+	root := t.TempDir()
+	dir, err := NewRunDir(root, "10.0.0.0/24", time.Date(2026, 11, 30, 1, 2, 3, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// single sanitized leaf under root, not nested under "24"
+	if filepath.Dir(filepath.Dir(dir)) != root {
+		t.Fatalf("nested run dir: %s", dir)
+	}
+	if strings.Contains(dir, "/24/") || filepath.Base(filepath.Dir(dir)) != "10.0.0.0-24" {
+		t.Fatalf("unsanitized leaf: %s", dir)
 	}
 }
