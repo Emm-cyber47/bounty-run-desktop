@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -85,10 +86,46 @@ func NormalizeTarget(s string) (string, error) {
 	return t, nil
 }
 
+// ClassifyTarget mirrors the Python target classifier. kind is "ip", "cidr" or
+// "domain"; value is the canonical IPv4, the normalized network, or the
+// normalized host. IPv6 and malformed ip/cidr input fail closed with an error.
+func ClassifyTarget(s string) (kind, value string, err error) {
+	t := strings.TrimSpace(s)
+	if ip := net.ParseIP(t); ip != nil {
+		ip4 := ip.To4()
+		if ip4 == nil {
+			return "", "", fmt.Errorf("invalid target %q: IPv6 is not supported", s)
+		}
+		return "ip", ip4.String(), nil
+	}
+	if _, n, perr := net.ParseCIDR(t); perr == nil {
+		if n.IP.To4() == nil {
+			return "", "", fmt.Errorf("invalid target %q: IPv6 is not supported", s)
+		}
+		return "cidr", n.String(), nil
+	}
+	host, err := NormalizeTarget(s)
+	if err != nil {
+		return "", "", err
+	}
+	// A host that is itself an IPv4 here came from a malformed cidr or ip:port.
+	if net.ParseIP(host) != nil {
+		return "", "", fmt.Errorf("invalid target %q: malformed ip or cidr", s)
+	}
+	return "domain", host, nil
+}
+
 // NewRunDir creates root/target/YYYYMMDD-HHMMSS (suffix -2, -3, ... if taken).
 // The leaf is made with os.Mkdir so a race fails loudly instead of sharing a dir.
 func NewRunDir(root, target string, now time.Time) (string, error) {
-	parent := filepath.Join(root, target)
+	leaf := strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
+			return r
+		}
+		return '-'
+	}, target)
+	parent := filepath.Join(root, leaf)
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return "", err
 	}
